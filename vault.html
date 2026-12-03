@@ -126,8 +126,15 @@
   .only button { padding:0 6px; border:none; background:none; color:var(--accent); font-size:14px; }
   .pagetabs { display:flex; gap:6px; margin-bottom:14px; }
   .pagetabs button.on { border-color:var(--accent); color:var(--accent); }
-  .classcols { display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px; }
-  @media (max-width:900px){ .classcols { grid-template-columns:1fr; } }
+  /* Each class column is as wide as a set tile needs (5 slots), so the columns wrap instead of squeezing the tiles. */
+  .classcols { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px; }
+  /* The Armor page uses the whole width of a big screen: results and junk on the left, your sets on the right.
+     On a narrower window the sets box drops below the results. */
+  main.wide { max-width:2200px; }
+  .armorgrid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr); gap:14px; align-items:start; }
+  .armorgrid > .card { margin-bottom:0; }
+  @media (max-width:1300px){ .armorgrid { grid-template-columns:minmax(0, 1fr); } }
+  #pageArmor > .card:first-child { margin-bottom:14px; }
   .classcol h3 { margin:0 0 8px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
   .target { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; }
   .target-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:8px; }
@@ -332,19 +339,14 @@
       </div>
     </div>
 
-    <div class="card" id="armorResults" hidden>
+    <div class="armorgrid" id="armorResults" hidden>
+    <div class="card">
       <h2>Results</h2>
       <div class="stats" id="armorStats"></div>
       <div class="controls">
         <button id="btnCopyArmor" class="small">Copy DIM search</button>
       </div>
       <textarea id="armorQuery" readonly></textarea>
-      <h2 style="margin-top:16px">Sets</h2>
-      <div class="classcols">
-        <div class="classcol"><h3>Hunter</h3><div id="armorCol1"></div></div>
-        <div class="classcol"><h3>Titan</h3><div id="armorCol0"></div></div>
-        <div class="classcol"><h3>Warlock</h3><div id="armorCol2"></div></div>
-      </div>
       <div class="tabs" style="margin-top:12px">
         <button id="armorTabJunk" class="small on">Junk</button>
         <button id="armorTabKeep" class="small">Keeping</button>
@@ -356,6 +358,15 @@
         <thead><tr><th></th><th>Armor</th><th>Details</th><th>Location</th></tr></thead>
         <tbody id="armorRows"></tbody>
       </table>
+    </div>
+    <div class="card">
+      <h2>Your sets</h2>
+      <div class="classcols">
+        <div class="classcol"><h3>Hunter</h3><div id="armorCol1"></div></div>
+        <div class="classcol"><h3>Titan</h3><div id="armorCol0"></div></div>
+        <div class="classcol"><h3>Warlock</h3><div id="armorCol2"></div></div>
+      </div>
+    </div>
     </div>
     </div>
 
@@ -417,7 +428,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:26";
+const BUILD = "2026-12-02 18:31";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -2560,7 +2571,8 @@ function wire() {
 const PAGES = { weapons: ["pageWeapons", "pageTabWeapons"], armor: ["pageArmor", "pageTabArmor"], farming: ["pageFarming", "pageTabFarming"], editor: ["pageEditor", "pageTabEditor"], armorEditor: ["pageArmorEditor", "pageTabArmorEditor"] };
 function showPage(p) {
   for (const [k, [pageId, tabId]] of Object.entries(PAGES)) { $(pageId).hidden = k !== p; $(tabId).classList.toggle("on", k === p); }
-  $("advMenu").classList.toggle("on", p === "editor" || p === "armorEditor"); // the editors' tabs live in this menu, so light up the menu instead
+  $("advMenu").classList.toggle("on", p === "editor" || p === "armorEditor");
+  document.querySelector("main").classList.toggle("wide", p === "armor"); // only the Armor page spreads out; the others read better narrow // the editors' tabs live in this menu, so light up the menu instead
   if (p === "editor" && state.defs) edNamesIndex();
   if (p === "armorEditor") aeOpen();
   store.set("d2v_page", p);
