@@ -216,9 +216,20 @@
     <div id="pageWeapons">
     <div class="card">
       <h2>Settings</h2>
-      <div class="settings">
-        <label for="tieredUrl">Weapon list CSV <span class="muted">(optional)</span></label>
-        <input type="text" id="tieredUrl" placeholder="Leave empty to use the built-in weapon list">
+      <div class="rules" style="margin:0 0 6px">
+        <b style="font-weight:600">Wishlist:</b>
+        <label><input type="radio" name="wish" id="wishDefault" value="default" checked> My default list</label>
+        <label><input type="radio" name="wish" id="wishImport" value="import"> An imported CSV</label>
+        <label><input type="radio" name="wish" id="wishMine" value="mine"> My own list (stored in this browser)</label>
+      </div>
+      <div id="wishImportBox" class="controls" style="margin:0" hidden>
+        <input type="file" id="wishFile" accept=".csv,text/csv">
+        <span class="muted" id="wishImportStatus"></span>
+      </div>
+      <div id="wishMineBox" class="controls" style="margin:0" hidden>
+        <span class="muted" id="wishMineStatus"></span>
+        <button id="wishEdit" class="small">Edit my list</button>
+        <button id="wishCopy" class="small">Copy the default list into mine</button>
       </div>
       <div class="rules">
         <label><input type="checkbox" id="optUnlisted" checked> Weapons not on the list are junk</label>
@@ -275,11 +286,12 @@
     </div>
     <div class="card">
       <h2>My list <span class="muted" style="text-transform:none;letter-spacing:0" id="edCount"></span></h2>
-      <div class="rules" style="margin:0 0 10px">
-        <label><input type="checkbox" id="useMine" checked> Use my list when scanning (it replaces the sheet's row for weapons it has)</label>
+      <div class="controls" style="margin:0 0 10px">
+        <span class="muted" id="edMode"></span>
+        <button id="edUseMine" class="small" hidden>Use my own list for scans</button>
       </div>
       <div class="controls">
-        <button id="edImport" class="small">Copy the sheet's list into mine</button>
+        <button id="edImport" class="small">Copy the default list into mine</button>
         <button id="edExport" class="small">Download as CSV</button>
         <button id="edWipe" class="small">Delete my list</button>
       </div>
@@ -405,7 +417,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:23";
+const BUILD = "2026-12-02 18:26";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -699,15 +711,44 @@ const myList = () => (myListMem ||= store.get("d2v_mylist") || {});
 const rollsOf = e => (e?.rolls || (e?.prio ? [e.prio] : [])).filter(p => p.some(Boolean));
 const pad11 = picks => Array.from({ length: 11 }, (_, k) => picks[k] || "");
 
-/* Your own list (made in the editor, saved in this browser) replaces the sheet's rows for the weapons it has. */
-function applyMine(tiers) {
-  if (!$("useMine").checked) return tiers;
-  for (const e of Object.values(myList())) { const r = rollsOf(e); if (r.length) tiers[norm(baseName(e.name))] = r.map(p => tierRow(e.name, p)); }
-  return tiers;
+/* Your wishlist (the weapon list scans use) is one of three, chosen on the Weapons page and saved as d2v_wishMode:
+   "default" = the repo's data/weapon-list.csv (state.sheetTiers); "import" = a CSV file you picked, kept in this
+   browser as d2v_wishlist_csv (state.importTiers); "mine" = your own list from the editor (d2v_mylist), which
+   starts empty. */
+const wishMode = () => { const m = store.get("d2v_wishMode"); return m === "import" || m === "mine" ? m : "default"; };
+function mineTiers() {
+  const t = {};
+  for (const e of Object.values(myList())) { const r = rollsOf(e); if (r.length) t[norm(baseName(e.name))] = r.map(p => tierRow(e.name, p)); }
+  return t;
+}
+/* The rows scans use, for the chosen wishlist. A copy, so scoring never changes the stored lists. */
+function activeTiers() {
+  const mode = wishMode();
+  return mode === "mine" ? mineTiers() : mode === "import" ? { ...(state.importTiers || {}) } : { ...(state.sheetTiers || {}) };
+}
+/* The imported CSV, read from this browser once per visit. */
+function loadImportTiers() {
+  if (state.importTiers !== undefined) return;
+  const text = store.get("d2v_wishlist_csv");
+  try { state.importTiers = text ? parseTiers(text) : null; }
+  catch (e) { state.importTiers = null; log("Your imported weapon list can't be read: " + e.message); }
 }
 
 async function loadTiered() {
-  const rows = parseCSV(await fetchList("weapons", $("tieredUrl").value.trim()));
+  // The default list is always loaded: the editor starts from its rankings, and it can be copied into your own list.
+  try { state.sheetTiers = parseTiers(await fetchList("weapons")); }
+  catch (e) { if (wishMode() === "default") throw e; log("Couldn't read the default weapon list: " + e.message); state.sheetTiers ||= {}; }
+  loadImportTiers();
+  const mode = wishMode(), tiers = activeTiers();
+  if (mode === "import" && !state.importTiers) log("No imported weapon list yet: choose a CSV on the Weapons page. Until then nothing is on your list.");
+  else if (mode === "mine" && !Object.keys(tiers).length) log("Your own weapon list is empty, so nothing is on your list yet: add weapons in Advanced → Edit my weapon list.");
+  log(`Weapon list loaded: ${{ default: "your default list", import: "your imported CSV", mine: "your own list" }[mode]}, ${Object.keys(tiers).length} weapons.`);
+  return tiers;
+}
+
+/* A weapon list CSV (Weapon, Priority 1–11) as rows by weapon. */
+function parseTiers(text) {
+  const rows = parseCSV(text);
   const head = (rows[0] || []).map(norm);
   const col = name => head.indexOf(norm(name));
   const wi = col("Weapon");
@@ -720,12 +761,6 @@ async function loadTiered() {
     // Keyed by the base name, as scoring looks weapons up: a row for "X (Timelost)" counts for every copy of X.
     (tiers[norm(baseName(name))] ||= []).push(tierRow(name, Array.from({ length: 11 }, (_, k) => (r[pi[k]] || "").trim())));
   }
-  // A copy, so your own list (applied below) never shows up as if it were the sheet's rows.
-  state.sheetTiers = { ...tiers };
-  const mine = myList();
-  applyMine(tiers);
-  if (Object.keys(mine).length) log(`My list: ${Object.keys(mine).length} weapons${$("useMine").checked ? "" : " (not used)"}.`);
-  log(`Weapon list loaded (${Object.keys(tiers).length} weapons).`);
   return tiers;
 }
 
@@ -1703,7 +1738,7 @@ function edSaveState() {
   add.textContent = n ? "Add as another roll" : "Save to my list";
   add.className = n ? "" : "primary";
   add.disabled = !ed.picks.length;
-  $("edInfo").textContent = ed.name ? (dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The sheet's ranking (not in your list yet)." : "Not ranked yet.")
+  $("edInfo").textContent = ed.name ? (dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The default list's ranking (not in your own list yet)." : "Not ranked yet.")
     : "Type a weapon's name, then pick it from the list (or press Enter).";
 }
 
@@ -1825,14 +1860,47 @@ function edSaveList(mine) {
   myListMem = mine;
   if (!store.set("d2v_mylist", mine, true)) log("ERROR: couldn't save your list: browser storage is full or blocked. Download it as CSV before closing this page.");
   edRenderList();
+  wishRender();
   if (ed.name) edSaveState();
-  return edApply();
+  // Your own list only changes a scan when it's the wishlist in use.
+  return wishMode() === "mine" && edApply();
 }
 
-/* Re-score your last scan with your list as it is now, so a save shows up without scanning again. False if there's no scan yet. */
+/* Every weapon of the default list that your own list doesn't have yet, copied in (a starting point to edit from). */
+async function copyDefaultIntoMine() {
+  if (!state.sheetTiers || !Object.keys(state.sheetTiers).length) state.sheetTiers = parseTiers(await fetchList("weapons"));
+  const mine = myList();
+  let n = 0;
+  for (const rows of Object.values(state.sheetTiers)) { const name = baseName(rows[0].name); if (!mine[norm(name)]) { mine[norm(name)] = { name, rolls: rows.map(x => x.prio) }; n++; } }
+  edSaveList(mine);
+  log(`Copied ${n} weapons from the default list into your own list (weapons you already had were left alone).`);
+}
+
+/* Switch the wishlist scans use, and re-score your last scan with it (no new scan needed). */
+function setWishMode(mode) {
+  store.set("d2v_wishMode", mode);
+  wishRender();
+  loadImportTiers();
+  if (mode === "import" && !state.importTiers) { log("Choose a weapon list CSV to import; your last scan is unchanged until you do."); return; }
+  if (edApply()) log(`Now using ${{ default: "your default list", import: "your imported CSV", mine: "your own list" }[mode]}; your last scan was updated.`);
+}
+/* The Weapons page's wishlist choice and the boxes under it; the editor's note on which list is in use. */
+function wishRender() {
+  const mode = wishMode(), n = Object.keys(myList()).length;
+  for (const [id, m] of [["wishDefault", "default"], ["wishImport", "import"], ["wishMine", "mine"]]) $(id).checked = mode === m;
+  $("wishImportBox").hidden = mode !== "import";
+  $("wishMineBox").hidden = mode !== "mine";
+  const imp = state.importTiers;
+  $("wishImportStatus").textContent = imp ? `Using your imported CSV (${Object.keys(imp).length} weapon${Object.keys(imp).length === 1 ? "" : "s"}). Choose another file to replace it.` : "No CSV imported yet. It needs Weapon and Priority 1–11 columns.";
+  $("wishMineStatus").textContent = n ? `${n} weapon${n === 1 ? "" : "s"} on your own list.` : "Your own list is empty: add weapons in the editor, or copy the default list in to start from.";
+  $("edMode").textContent = mode === "mine" ? "Scans use this list." : `Scans use ${mode === "import" ? "your imported CSV" : "your default list"}, not this one.`;
+  $("edUseMine").hidden = mode === "mine";
+}
+
+/* Re-score your last scan with the chosen wishlist as it is now, so a change shows up without scanning again. False if there's no scan yet. */
 function edApply() {
   if (!state.sheetTiers || !state.results?.length) return false;
-  state.tiers = applyMine({ ...state.sheetTiers });
+  state.tiers = activeTiers();
   score(state.results, state.tiers);
   render();
   if (state.farmList) { state.farm = farmScores(state.farmList); renderFarming(); }
@@ -1903,14 +1971,8 @@ function wireEditor() {
     edRender();
     log(`Removed ${ed.name} from your list.`);
   };
-  $("edImport").onclick = () => {
-    const sheet = state.sheetTiers || {};
-    const mine = myList();
-    let n = 0;
-    for (const rows of Object.values(sheet)) { const r = rows[0], name = baseName(r.name); if (!mine[norm(name)]) { mine[norm(name)] = { name, rolls: rows.map(x => x.prio) }; n++; } }
-    edSaveList(mine);
-    log(`Copied ${n} weapons from the sheet into your list (weapons you already had were left alone).`);
-  };
+  $("edImport").onclick = () => busy(copyDefaultIntoMine);
+  $("edUseMine").onclick = () => setWishMode("mine");
   $("edExport").onclick = () => {
     const mine = myList();
     const q = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
@@ -1919,11 +1981,30 @@ function wireEditor() {
     el("a", { href: URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" })), download: "weapon-list.csv" }).click();
   };
   armedButton($("edWipe"), "Click again to delete everything", () => { edSaveList({}); log("Your list was deleted."); }, 4000);
-  const saved = store.get("d2v_useMine");
-  if (saved != null) $("useMine").checked = saved;
   edRollControls(); // the empty state: hint shown, save buttons hidden
-  $("useMine").onchange = () => { store.set("d2v_useMine", $("useMine").checked); edApply(); };
   edRenderList();
+}
+
+/* The wishlist choice on the Weapons page: default list, an imported CSV, or your own list. */
+function wireWishlist() {
+  for (const id of ["wishDefault", "wishImport", "wishMine"]) $(id).onchange = () => setWishMode($(id).value);
+  $("wishEdit").onclick = () => showPage("editor");
+  $("wishCopy").onclick = () => busy(copyDefaultIntoMine);
+  // The CSV is checked before it's kept, and kept in this browser (important: you may not have the file at hand later).
+  $("wishFile").onchange = async () => {
+    const f = $("wishFile").files[0];
+    if (!f) return;
+    const text = await f.text();
+    let tiers;
+    try { tiers = parseTiers(text); } catch (e) { log(`${f.name} can't be used: ${e.message}`); return; }
+    state.importTiers = tiers;
+    if (!store.set("d2v_wishlist_csv", text, true)) log("Couldn't keep the imported CSV in this browser (storage full or blocked): it's used until you close the page.");
+    log(`Imported ${f.name} (${Object.keys(tiers).length} weapon${Object.keys(tiers).length === 1 ? "" : "s"}).`);
+    $("wishFile").value = "";
+    setWishMode("import");
+  };
+  loadImportTiers();
+  wishRender();
 }
 
 /* ==================== ARMOR LIST EDITOR ====================
@@ -2376,7 +2457,6 @@ async function busy(fn) {
 }
 
 async function scan() {
-  store.set("d2v_tiered_url", $("tieredUrl").value.trim());
   const tiers = state.tiers = await loadTiered();
   await loadDefs();
   const fromVault = state.source === "vault";
@@ -2514,7 +2594,7 @@ function wireWeaponPage() {
     render();
   };
   wireOptions(["optUnlisted", "optCrafted", "optLocked"], () => { if (state.results.length && state.tiers) { score(state.results, state.tiers); render(); } });
-  $("tieredUrl").value = savedUrl("d2v_tiered_url", TIERED_CSV);
+  wireWishlist();
 }
 
 function wireArmorPage() {

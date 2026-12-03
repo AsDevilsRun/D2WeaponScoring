@@ -30,7 +30,7 @@ A Destiny 2 vault cleaner: it scores your legendary weapons and armor against yo
 
 - There is no dev mode any more (no `?dev`, `DEV` or `devonly`): everything is on the one public page.
 - The Advanced dropdown (right of the page tabs) holds the less-used parts:
-  - **Edit my weapon list:** the perk-ranking editor and "my list" (`d2v_mylist`), which replaces sheet rows when scanning ("Use my list"). It works without signing in.
+  - **Edit my weapon list:** the perk-ranking editor for your own list (`d2v_mylist`). It works without signing in.
   - **Edit my armor list:** your own armor sets (`d2v_myarmor`): class, set, "Set bonus required", and 5 pieces of archetype / tertiary / tuning (blank = any), in the armor sheet's shape. With "Use my armor list" (`d2v_useMyArmor`) on, `applyMyArmor` swaps them in for the sheet's rows of the same class and set (compared by the resolved set name, so "Spire" replaces "TM Custom"). Saving re-runs `knockout` on the last scan.
   - **Scan a DIM export instead:** shows the Data card (vault or DIM CSV export as the source). The card shows by itself when an export is in use.
 - The owner is the only user, so changes can go straight to main.
@@ -45,13 +45,14 @@ A Destiny 2 vault cleaner: it scores your legendary weapons and armor against yo
 
 The lists live in Google Sheets. `.github/workflows/sync-lists.yml` copies the published tabs into `data/` daily (09:17 UTC) and on demand (Actions → Sync lists → Run workflow), committing only when something changed.
 - A tab that fails to download, or comes back as a web page instead of CSV, keeps its old file and marks the run failed.
-- vault.html reads `data/*.csv` (`LISTS`, `fetchList`). If a file is missing it falls back to the sheet's published link, and a link entered in Settings overrides both.
+- vault.html reads `data/*.csv` (`LISTS`, `fetchList`). If a file is missing it falls back to the sheet's published link, and a link entered in Settings overrides both (armor and farming lists only; the weapon list uses the wishlist choice below).
 - The tab ids (gids) live in both the workflow and `LISTS`, so keep them in step.
 - GitHub turns off scheduled workflows after 60 days without repo activity; running it once by hand turns it back on.
 
 The lists (constants near the top of the script):
 
 - **Weapon list** `TIERED_CSV` (gid 1453679621): `Weapon, Priority 1..11`. One row per wanted roll; a weapon may have several rows (e.g. PvE and PvP).
+- **Wishlist choice** (Weapons page, `d2v_wishMode`, `wishMode`/`activeTiers`): scans use exactly one weapon list: "My default list" (`data/weapon-list.csv`, `state.sheetTiers`), "An imported CSV" (a file you pick, checked by `parseTiers` and kept as `d2v_wishlist_csv`, `state.importTiers`), or "My own list" (`d2v_mylist`, built in the editor, starts empty; "Copy the default list into mine" fills it). The default list is always loaded, since the editor starts from its rankings. Switching re-scores the last scan (`edApply`).
 - **Armor list** `ARMOR_CSV` (gid 1186443884): `Class, Set, Archetype, Tertiary, Tuning`, with an optional Set Bonus Y/N column. A field may list alternatives ("Melee/Grenade"); a blank field means any.
 - **Exotic list** `EXOTIC_CSV` (gid 133060317): `Class, Exotic, Archetype, Tertiary`.
 - **Farming list** `FARM_CSV` (gid 1626558071, the Worth Farming tab): only `Source, Item, Why` are read, to give each weapon its activity and reason. The weapon list decides what's worth farming: Worth Farming rows for anything not on it (armor sets, dropped weapons) are ignored. The tab's other columns (Have?, the unnamed TRUE/FALSE, Score) are worked out live instead.
@@ -87,8 +88,8 @@ The lists (constants near the top of the script):
 
 ## Browser storage (localStorage, about 5 MB per origin)
 
-- **Irreplaceable:** `d2v_mylist`, `d2v_myarmor`.
-- **Settings:** `d2v_page`, `d2v_tiered_url`, `d2v_armor_url`, `d2v_farm_url`, `d2v_excluded`, `d2v_useMine`, `d2v_useMyArmor`, `d2v_opt*`.
+- **Irreplaceable:** `d2v_mylist`, `d2v_myarmor`, `d2v_wishlist_csv`.
+- **Settings:** `d2v_page`, `d2v_wishMode`, `d2v_armor_url`, `d2v_farm_url`, `d2v_excluded`, `d2v_useMyArmor`, `d2v_opt*`.
 - **Session:** `d2v_token`, `d2v_oauth_state`.
 - **Rebuildable** (cleared first when an important save doesn't fit):
   - the per-manifest caches `d2v_wpools_<v>`, `d2v_wperk_<v>`, `d2v_plugs_<v>` and `d2v_wmeta4_<v>`, pruned by `pruneCaches` when the version changes
