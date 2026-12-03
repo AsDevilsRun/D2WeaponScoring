@@ -31,13 +31,18 @@ jobs:
           # file name ; sheet tab id (gid) ; a column header the tab must have (grep pattern)
           while IFS=';' read -r file gid needs; do
             tmp=$(mktemp)
-            if ! curl -fsSL --retry 3 --max-time 60 "$SHEET?gid=$gid&single=true&output=csv" -o "$tmp"; then
-              echo "::error title=$file not updated::Couldn't download tab $gid. Is it published to the web? The old copy was kept."
-              failed=1; continue
-            fi
+            # Google sometimes answers 400/401 or a sign-in page for a while (e.g. just after a tab is published), so try a few times.
             # An unpublished tab can come back as a web page instead of CSV; never let that replace a good list.
-            if head -c 300 "$tmp" | grep -qi '<html\|<!doctype' || ! head -n 1 "$tmp" | grep -qi "$needs"; then
-              echo "::error title=$file not updated::Tab $gid didn't come back as the expected CSV (no \"${needs//\\|/ or }\" column). The old copy was kept."
+            ok=0
+            for try in 1 2 3 4 5; do
+              if curl -fsSL --max-time 60 "$SHEET?gid=$gid&single=true&output=csv" -o "$tmp" \
+                 && ! head -c 300 "$tmp" | grep -qi '<html\|<!doctype' && head -n 1 "$tmp" | grep -qi "$needs"; then
+                ok=1; break
+              fi
+              sleep 10
+            done
+            if [ "$ok" != 1 ]; then
+              echo "::error title=$file not updated::Tab $gid didn't come back as the expected CSV (with a \"${needs//\\|/ or }\" column) after 5 tries. Is it published to the web? The old copy was kept."
               failed=1; continue
             fi
             mv "$tmp" "data/$file"
