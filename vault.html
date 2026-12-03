@@ -440,7 +440,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:33";
+const BUILD = "2026-12-02 18:34";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -1749,19 +1749,28 @@ function edRenderRank() {
 /* Unsaved picks: the roll you're editing differs from what was loaded or last saved. */
 const edDirty = () => !!ed.name && ed.picks.join("\n") !== (ed.base || []).join("\n");
 const edLeave = () => !edDirty() || confirm("You have unsaved picks for this roll. Discard them?");
+// Which other roll (0-based) already has exactly these picks in this order, or -1. Saving a copy of a roll adds nothing,
+// so the Save buttons refuse it. The same perks in another order score differently, so that still counts as a new roll.
+const rollKey = picks => pad11(picks).map(norm).join("|");
+const edDupOf = (picks, except = -1) => ed.rolls.findIndex((r, k) => k !== except && rollKey(r) === rollKey(picks));
 function edSaveState() {
   const n = ed.rolls.length, dirty = edDirty(), inMine = !!(ed.name && myList()[norm(ed.name)]);
   const save = $("edSave"), add = $("edSaveNew");
   // Nothing to save or clear until a weapon is open.
   for (const id of ["edSaveNew", "edClear", "edRemove"]) $(id).hidden = !ed.name;
   save.hidden = !n || !ed.name;
-  save.disabled = !dirty && inMine;
+  const dupSave = n ? edDupOf(ed.picks, ed.roll) : -1, dupAdd = edDupOf(ed.picks);
+  save.disabled = (!dirty && inMine) || dupSave >= 0;
   save.textContent = !inMine ? "Save to my list" : !dirty ? "Saved" : n > 1 ? `Save roll ${ed.roll + 1}` : "Save";
+  save.title = dupSave >= 0 ? `Roll ${dupSave + 1} already has these perks in this order.` : "";
   save.className = save.disabled ? "" : "primary";
   add.textContent = n ? "Add as another roll" : "Save to my list";
   add.className = n ? "" : "primary";
-  add.disabled = !ed.picks.length;
-  $("edInfo").textContent = ed.name ? (dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The default list's ranking (not in your own list yet)." : "Not ranked yet.")
+  add.disabled = !ed.picks.length || dupAdd >= 0;
+  add.title = dupAdd >= 0 ? `Roll ${dupAdd + 1} already has these perks in this order. Change them to add a new roll.` : "";
+  const dup = dirty ? dupSave : -1;
+  $("edInfo").textContent = ed.name ? (dup >= 0 ? `Same as roll ${dup + 1}; change a pick to save it.`
+    : dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The default list's ranking (not in your own list yet)." : "Not ranked yet.")
     : "Type a weapon's name, then pick it from the list (or press Enter).";
 }
 
@@ -1966,12 +1975,16 @@ function wireEditor() {
   $("edSave").onclick = () => {
     if (!ed.name || !ed.rolls.length) return;
     if (!ed.picks.length) { log("Pick at least one perk before saving."); return; }
+    const dup = edDupOf(ed.picks, ed.roll);
+    if (dup >= 0) { log(`Roll ${dup + 1} of ${ed.name} already has these perks in this order; not saved.`); return; }
     ed.rolls[ed.roll] = pad11(ed.picks);
     edStoreRolls(`Saved roll ${ed.roll + 1} of ${ed.name} (${ed.picks.length} perks).`);
   };
   $("edSaveNew").onclick = () => {
     if (!ed.name) return;
     if (!ed.picks.length) { log("Pick at least one perk before saving."); return; }
+    const dup = edDupOf(ed.picks);
+    if (dup >= 0) { log(`Roll ${dup + 1} of ${ed.name} already has these perks in this order; not added.`); return; }
     ed.rolls.push(pad11(ed.picks));
     ed.roll = ed.rolls.length - 1;
     edStoreRolls(`Saved ${ed.name} roll ${ed.roll + 1} (${ed.picks.length} perks).`);
