@@ -55,6 +55,7 @@
   .adv summary::-webkit-details-marker { display:none; }
   .adv summary::after { content:" ▾"; }
   .adv[open] summary { color:var(--text); }
+  .adv.on summary { color:var(--accent); }
   .advmenu { position:absolute; right:0; top:100%; z-index:5; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px; white-space:nowrap; }
   .edbody { display:flex; gap:20px; align-items:flex-start; }
   .edcols { display:flex; gap:14px; margin:6px 0 14px; align-items:flex-start; flex:none; }
@@ -90,6 +91,11 @@
   .edopt .ph { font-size:11px; color:var(--dim); text-align:center; }
   .edrank { display:flex; flex-wrap:wrap; gap:6px; font-size:12px; }
   .edrank span { border:1px solid var(--line); border-radius:12px; padding:2px 10px; }
+  .edrank .pk { display:inline-flex; align-items:center; gap:2px; padding:2px 4px 2px 10px; background:var(--bg); cursor:grab; user-select:none; }
+  .edrank .pk b { margin-right:2px; }
+  .edrank .pk.top { border-color:var(--accent); }
+  .edrank .pk.drag { opacity:.4; }
+  .edrank .pk .xbtn:disabled { visibility:hidden; }
   .edlist { columns:260px; column-gap:16px; font-size:13px; }
   .edlist div { break-inside:avoid; padding:2px 0; display:flex; align-items:center; gap:6px; }
   .edlist .nm { cursor:pointer; }
@@ -244,7 +250,7 @@
         <select id="edRoll" hidden title="Which roll you're editing (each roll keeps its own best copy)"></select>
         <span class="muted" id="edInfo"></span>
       </div>
-      <div class="muted" style="font-size:12px;margin-bottom:8px">Click perks from most to least important (up to 11). Click again to remove. Shift-click a picked perk to move it up one place, Alt-click to move it down. Your first two picks matter most.</div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">Click perks in order of importance (up to 11); your first two count most. Drag a pick below, or use its arrows, to reorder; × or clicking the perk again removes it.</div>
       <div id="edHead" class="edhead" hidden></div>
       <div class="edbody">
         <div id="edPerks" class="edcols"></div>
@@ -289,18 +295,18 @@
     </div>
 
     <div class="card" id="armorResults" hidden>
-      <h2>Sets</h2>
-      <div class="classcols">
-        <div class="classcol"><h3>Hunter</h3><div id="armorCol1"></div></div>
-        <div class="classcol"><h3>Titan</h3><div id="armorCol0"></div></div>
-        <div class="classcol"><h3>Warlock</h3><div id="armorCol2"></div></div>
-      </div>
       <h2>Results</h2>
       <div class="stats" id="armorStats"></div>
       <div class="controls">
         <button id="btnCopyArmor" class="small">Copy DIM search</button>
       </div>
       <textarea id="armorQuery" readonly></textarea>
+      <h2 style="margin-top:16px">Sets</h2>
+      <div class="classcols">
+        <div class="classcol"><h3>Hunter</h3><div id="armorCol1"></div></div>
+        <div class="classcol"><h3>Titan</h3><div id="armorCol0"></div></div>
+        <div class="classcol"><h3>Warlock</h3><div id="armorCol2"></div></div>
+      </div>
       <div class="tabs" style="margin-top:12px">
         <button id="armorTabJunk" class="small on">Junk</button>
         <button id="armorTabKeep" class="small">Keeping</button>
@@ -381,7 +387,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-11-20 01:30";
+const BUILD = "2026-12-02 18:20";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -526,13 +532,17 @@ async function bungie(path) {
 
 function signIn() {
   const st = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-  store.set("d2v_oauth_state", st);
+  // Saved as important (clearing caches if storage is full): without it the sign-in can't be checked when Bungie sends you back.
+  if (!store.set("d2v_oauth_state", st, true)) { alert("Couldn't start sign-in: this browser's storage is full or blocked."); return; }
   location.href = `${BUNGIE}/en/OAuth/Authorize?client_id=${encodeURIComponent(CONFIG.clientId)}&response_type=code&state=${encodeURIComponent(st)}`;
 }
 function signOut(reload = true) {
   store.del("d2v_token");
   state.token = null;
-  if (reload) location.reload();
+  if (reload) { location.reload(); return; }
+  // Session expired mid-visit: bring back the sign-in button.
+  $("signin").hidden = false;
+  $("btnSignOut").hidden = true;
 }
 
 /* Bungie sends you back here with ?code=…; trade it for an access token (public clients get one hour, no refresh token). */
@@ -554,7 +564,7 @@ async function handleRedirect() {
   try { j = await res.json(); } catch { /* handled below */ }
   if (!j.access_token) throw new Error("Token exchange failed: " + (j.error_description || j.error || `HTTP ${res.status}`));
   state.token = { access: j.access_token, expires: Date.now() + (j.expires_in - 60) * 1000 };
-  store.set("d2v_token", state.token);
+  store.set("d2v_token", state.token, true);
 }
 
 async function loadMembership() {
@@ -669,6 +679,13 @@ const myList = () => (myListMem ||= store.get("d2v_mylist") || {});
 const rollsOf = e => (e?.rolls || (e?.prio ? [e.prio] : [])).filter(p => p.some(Boolean));
 const pad11 = picks => Array.from({ length: 11 }, (_, k) => picks[k] || "");
 
+/* Dev: your own list (made in the editor, saved in this browser) replaces the sheet's rows for the weapons it has. */
+function applyMine(tiers) {
+  if (!DEV || !$("useMine").checked) return tiers;
+  for (const e of Object.values(myList())) { const r = rollsOf(e); if (r.length) tiers[norm(baseName(e.name))] = r.map(p => tierRow(e.name, p)); }
+  return tiers;
+}
+
 async function loadTiered() {
   const rows = parseCSV(await fetchList("weapons", $("tieredUrl").value.trim()));
   const head = (rows[0] || []).map(norm);
@@ -680,14 +697,14 @@ async function loadTiered() {
   for (const r of rows.slice(1)) {
     const name = (r[wi] || "").trim();
     if (!name) continue;
-    (tiers[norm(name)] ||= []).push(tierRow(name, Array.from({ length: 11 }, (_, k) => (r[pi[k]] || "").trim())));
+    // Keyed by the base name, as scoring looks weapons up: a row for "X (Timelost)" counts for every copy of X.
+    (tiers[norm(baseName(name))] ||= []).push(tierRow(name, Array.from({ length: 11 }, (_, k) => (r[pi[k]] || "").trim())));
   }
-  state.sheetTiers = tiers;
-  // Dev: your own list (made in the editor, saved in this browser) replaces the sheet's rows for the weapons it has.
+  // A copy, so your own list (applied below) never shows up as if it were the sheet's rows.
+  state.sheetTiers = { ...tiers };
   const mine = DEV ? myList() : {};
-  const useMine = $("useMine").checked;
-  if (useMine) for (const e of Object.values(mine)) { const r = rollsOf(e); if (r.length) tiers[norm(e.name)] = r.map(p => tierRow(e.name, p)); }
-  if (Object.keys(mine).length) log(`My list: ${Object.keys(mine).length} weapons${useMine ? "" : " (not used)"}.`);
+  applyMine(tiers);
+  if (Object.keys(mine).length) log(`My list: ${Object.keys(mine).length} weapons${$("useMine").checked ? "" : " (not used)"}.`);
   log(`Weapon list loaded (${Object.keys(tiers).length} weapons).`);
   return tiers;
 }
@@ -1532,6 +1549,7 @@ async function edOpen(name) {
   const idx = edNamesIndex();
   const hashes = idx[name];
   if (!hashes) { $("edInfo").textContent = "No legendary weapon by that name."; return; }
+  ed.opened = name;
   ed.name = baseName(name); // one ranking per weapon, shared by its Adept/Timelost versions (as scoring groups them)
   // Every version: same base name (Adept, Timelost and reissues included). Start on one you own, else the newest.
   const owned = new Set((state.results || []).map(w => w.hash));
@@ -1547,7 +1565,6 @@ async function edOpen(name) {
   const sheetRows = state.sheetTiers?.[norm(ed.name)] || [];
   ed.rolls = mine ? rollsOf(mine).map(pad11) : sheetRows.map(r => pad11(r.prio));
   edPickRoll(0);
-  $("edInfo").textContent = mine ? "Editing your saved ranking." : sheetRows.length ? "Starting from the sheet's ranking." : "Not ranked yet.";
   await edLoadPool();
 }
 
@@ -1555,6 +1572,7 @@ async function edOpen(name) {
 function edPickRoll(i) {
   ed.roll = Math.max(0, Math.min(i, ed.rolls.length - 1));
   ed.picks = (ed.rolls[ed.roll] || []).filter(Boolean);
+  ed.base = ed.picks.slice();
   edRollControls();
 }
 function edRollControls() {
@@ -1562,20 +1580,18 @@ function edRollControls() {
   sel.hidden = n < 2;
   sel.replaceChildren();
   ed.rolls.forEach((_, i) => sel.append(new Option(`Roll ${i + 1} of ${n}`, i, false, i === ed.roll)));
-  $("edSave").hidden = !n;
-  $("edSave").textContent = `Overwrite roll ${ed.roll + 1}`;
-  $("edSaveNew").textContent = n ? "Save as new roll" : "Save to my list";
-  $("edSaveNew").className = n ? "" : "primary";
   $("edDelRoll").hidden = n < 2;
+  edSaveState();
 }
 /* Your list replaces the sheet for this weapon, so every roll shown (the sheet's included) is saved together. */
 function edStoreRolls(msg) {
   const mine = myList();
   if (ed.rolls.length) mine[norm(ed.name)] = { name: ed.name, rolls: ed.rolls.map(pad11) };
   else delete mine[norm(ed.name)];
-  edSaveList(mine);
+  ed.base = ed.picks.slice();
+  const applied = edSaveList(mine);
   edRollControls();
-  log(msg + " Scan again to use it.");
+  log(msg + (applied ? " Your last scan was updated." : " Scan to use it."));
 }
 
 async function edLoadPool() {
@@ -1597,10 +1613,9 @@ async function weaponMeta(hash) {
       let season = 0;
       if (d.seasonHash) {
         state.seasonNums ||= {};
-        if (!(d.seasonHash in state.seasonNums)) {
-          try { state.seasonNums[d.seasonHash] = (await bungie(`/Destiny2/Manifest/DestinySeasonDefinition/${d.seasonHash}/`)).seasonNumber || 0; }
-          catch { state.seasonNums[d.seasonHash] = 0; }
-        }
+        // A failed season lookup fails the whole entry (caught below), so it's retried next visit instead of cached as season 0.
+        if (!(d.seasonHash in state.seasonNums))
+          state.seasonNums[d.seasonHash] = (await bungie(`/Destiny2/Manifest/DestinySeasonDefinition/${d.seasonHash}/`)).seasonNumber || 0;
         season = state.seasonNums[d.seasonHash];
       }
       cache[hash] = {
@@ -1628,9 +1643,48 @@ function edRender() {
   hero.hidden = !d.shot;
   hero.replaceChildren(...(d.shot ? [icon(d.shot)] : []));
   edRenderPerks();
+  edRenderRank();
+  edSaveState();
+}
+
+/* Your ranking, in order: drag a perk (or use its arrows) to move it, × to drop it. */
+function edRenderRank() {
   const rank = $("edRank");
-  if (ed.picks.length) rank.replaceChildren(...ed.picks.map((n, i) => el("span", { textContent: `${i + 1}. ${n}` })));
-  else { const none = el("span", { className: "muted", textContent: "No perks picked yet." }); none.setAttribute("style", "border:none"); rank.replaceChildren(none); }
+  if (!ed.picks.length) { const none = el("span", { className: "muted", textContent: "No perks picked yet: click perks above, most important first." }); none.setAttribute("style", "border:none"); rank.replaceChildren(none); return; }
+  const move = (i, j) => { if (j < 0 || j >= ed.picks.length || i === j) return; const [p] = ed.picks.splice(i, 1); ed.picks.splice(j, 0, p); edRender(); };
+  let dragFrom = null;
+  rank.replaceChildren(...ed.picks.map((n, i) => {
+    const btn = (text, title, onclick, disabled = false) => { const b = el("button", { className: "xbtn", textContent: text, title, disabled }); b.onclick = onclick; return b; };
+    const chip = el("span", { className: "pk" + (i < 2 ? " top" : ""), draggable: true, title: i < 2 ? "One of your top two picks (worth the most)" : "Drag to reorder" },
+      el("b", { textContent: i + 1 + "." }), " " + n,
+      btn("←", "Move up one place", () => move(i, i - 1), i === 0),
+      btn("→", "Move down one place", () => move(i, i + 1), i === ed.picks.length - 1),
+      btn("×", "Remove this pick", () => { ed.picks.splice(i, 1); edRender(); }));
+    chip.ondragstart = e => { dragFrom = i; e.dataTransfer.effectAllowed = "move"; chip.classList.add("drag"); };
+    chip.ondragend = () => chip.classList.remove("drag");
+    chip.ondragover = e => e.preventDefault();
+    chip.ondrop = e => { e.preventDefault(); if (dragFrom != null) move(dragFrom, i); dragFrom = null; };
+    return chip;
+  }));
+}
+
+/* Unsaved picks: the roll you're editing differs from what was loaded or last saved. */
+const edDirty = () => !!ed.name && ed.picks.join("\n") !== (ed.base || []).join("\n");
+const edLeave = () => !edDirty() || confirm("You have unsaved picks for this roll. Discard them?");
+function edSaveState() {
+  const n = ed.rolls.length, dirty = edDirty(), inMine = !!(ed.name && myList()[norm(ed.name)]);
+  const save = $("edSave"), add = $("edSaveNew");
+  // Nothing to save or clear until a weapon is open.
+  for (const id of ["edSaveNew", "edClear", "edRemove"]) $(id).hidden = !ed.name;
+  save.hidden = !n || !ed.name;
+  save.disabled = !dirty && inMine;
+  save.textContent = !inMine ? "Save to my list" : !dirty ? "Saved" : n > 1 ? `Save roll ${ed.roll + 1}` : "Save";
+  save.className = save.disabled ? "" : "primary";
+  add.textContent = n ? "Add as another roll" : "Save to my list";
+  add.className = n ? "" : "primary";
+  add.disabled = !ed.picks.length;
+  $("edInfo").textContent = ed.name ? (dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The sheet's ranking (not in your list yet)." : "Not ranked yet.")
+    : "Type a weapon's name, then pick it from the list (or press Enter).";
 }
 
 /* Icon, name, and slot / element / type / ammo / frame as chips. */
@@ -1721,7 +1775,7 @@ function edRenderList() {
   $("edList").replaceChildren(...names.map(n => {
     const r = rollsOf(mine[norm(n)]);
     const nm = el("span", { className: "nm", textContent: `${n} — ${r.length > 1 ? r.length + " rolls" : (r[0] || []).filter(Boolean).length + " perks"}` });
-    nm.onclick = () => { $("edSearch").value = n; busy(() => edOpen(n)); };
+    nm.onclick = () => { if (!edLeave()) return; $("edSearch").value = n; busy(() => edOpen(n)); };
     const x = el("button", { className: "xbtn", textContent: "×", title: "Remove from my list" });
     armedButton(x, "Delete?", () => {
       const m = myList();
@@ -1751,13 +1805,53 @@ function edSaveList(mine) {
   myListMem = mine;
   if (!store.set("d2v_mylist", mine, true)) log("ERROR: couldn't save your list: browser storage is full or blocked. Download it as CSV before closing this page.");
   edRenderList();
+  if (ed.name) edSaveState();
+  return edApply();
 }
 
+/* Re-score your last scan with your list as it is now, so a save shows up without scanning again. False if there's no scan yet. */
+function edApply() {
+  if (!state.sheetTiers || !state.results?.length) return false;
+  state.tiers = applyMine({ ...state.sheetTiers });
+  score(state.results, state.tiers);
+  render();
+  if (state.farmList) { state.farm = farmScores(state.farmList); renderFarming(); }
+  return true;
+}
+
+/* A weapon name typed loosely ("fatebr", "the call") -> the game's name: exact, then any case, then the shortest name
+   starting with it, then the shortest containing it. */
+function edFindName(text) {
+  const idx = edNamesIndex(), t = norm(text);
+  if (idx[text]) return text;
+  const names = Object.keys(idx);
+  const shortest = list => list.sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+  return names.find(n => norm(n) === t) || shortest(names.filter(n => norm(n).startsWith(t))) || shortest(names.filter(n => norm(n).includes(t))) || text;
+}
+/* Item definitions for the editor's name list, downloaded once even if asked for twice at the same time. */
+const edDefs = () => (state.defsLoading ||= loadDefs().then(edNamesIndex).finally(() => { state.defsLoading = null; }));
+
 function wireEditor() {
-  $("edSearch").onchange = () => { const n = $("edSearch").value.trim(); if (n) busy(async () => { await loadDefs(); edNamesIndex(); await edOpen(n); }); };
-  $("edSearch").onfocus = () => { if (state.defs) edNamesIndex(); };
+  // A name picked from the suggestions (or typed in full) opens at once; anything else opens on Enter, matched loosely.
+  const edGo = typed => {
+    if (!typed) return;
+    busy(async () => {
+      await edDefs();
+      const n = edFindName(typed);
+      $("edSearch").value = n;
+      if (n === ed.opened || !edLeave()) return;
+      await edOpen(n);
+    });
+  };
+  $("edSearch").oninput = () => { const v = $("edSearch").value.trim(); if (state.edIndex?.[v]) edGo(v); };
+  $("edSearch").onchange = () => edGo($("edSearch").value.trim());
+  // Fill the name suggestions as soon as you click into the box.
+  $("edSearch").onfocus = () => { if (state.defs) edNamesIndex(); else edDefs().catch(e => log("Error: " + e.message)); };
   $("edClear").onclick = () => { ed.picks = []; edRender(); };
-  $("edRoll").onchange = () => { edPickRoll(Number($("edRoll").value)); edRender(); };
+  $("edRoll").onchange = () => {
+    if (!edLeave()) { $("edRoll").value = ed.roll; return; }
+    edPickRoll(Number($("edRoll").value)); edRender();
+  };
   $("edSave").onclick = () => {
     if (!ed.name || !ed.rolls.length) return;
     if (!ed.picks.length) { log("Pick at least one perk before saving."); return; }
@@ -1793,7 +1887,7 @@ function wireEditor() {
     const sheet = state.sheetTiers || {};
     const mine = myList();
     let n = 0;
-    for (const rows of Object.values(sheet)) { const r = rows[0]; if (!mine[norm(r.name)]) { mine[norm(r.name)] = { name: r.name, rolls: rows.map(x => x.prio) }; n++; } }
+    for (const rows of Object.values(sheet)) { const r = rows[0], name = baseName(r.name); if (!mine[norm(name)]) { mine[norm(name)] = { name, rolls: rows.map(x => x.prio) }; n++; } }
     edSaveList(mine);
     log(`Copied ${n} weapons from the sheet into your list (weapons you already had were left alone).`);
   };
@@ -1807,7 +1901,8 @@ function wireEditor() {
   armedButton($("edWipe"), "Click again to delete everything", () => { edSaveList({}); log("Your list was deleted."); }, 4000);
   const saved = store.get("d2v_useMine");
   if (saved != null) $("useMine").checked = saved;
-  $("useMine").onchange = () => store.set("d2v_useMine", $("useMine").checked);
+  edRollControls(); // the empty state: hint shown, save buttons hidden
+  $("useMine").onchange = () => { store.set("d2v_useMine", $("useMine").checked); edApply(); };
   edRenderList();
 }
 
@@ -2188,6 +2283,7 @@ function wire() {
 const PAGES = { weapons: ["pageWeapons", "pageTabWeapons"], armor: ["pageArmor", "pageTabArmor"], farming: ["pageFarming", "pageTabFarming"], editor: ["pageEditor", "pageTabEditor"] };
 function showPage(p) {
   for (const [k, [pageId, tabId]] of Object.entries(PAGES)) { $(pageId).hidden = k !== p; $(tabId).classList.toggle("on", k === p); }
+  $("advMenu").classList.toggle("on", p === "editor"); // the editor's tab lives in this menu, so light up the menu instead
   if (p === "editor" && state.defs) edNamesIndex();
   store.set("d2v_page", p);
 }
