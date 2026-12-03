@@ -404,7 +404,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:55";
+const BUILD = "2026-12-02 18:14";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -2328,7 +2328,9 @@ function farmRow(f) {
 
 async function scanFarming() {
   store.set("d2v_farm_url", $("farmUrl").value.trim());
-  state.farmList = await loadFarmList();
+  // Without the Worth Farming tab the scores still work; every weapon just goes under "Not on Worth Farming".
+  try { state.farmList = await loadFarmList(); }
+  catch (e) { log(`Couldn't read the farming list (${e.message}), so weapons are shown without their activity. Is the Worth Farming tab published to the web?`); state.farmList = []; }
   state.farm = farmScores(state.farmList);
   renderFarming();
 }
