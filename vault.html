@@ -42,8 +42,6 @@
   .tabs button.on { border-color:var(--accent); color:var(--accent); }
   .filter { max-width:260px; }
   [hidden] { display:none !important; }
-  /* Dev-only parts (DIM export input, list editor) show only when the page is opened with ?dev. */
-  body:not(.dev) .devonly { display:none !important; }
   .edhead { display:flex; align-items:center; gap:14px; margin:4px 0 14px; }
   .edhead img { width:72px; height:72px; border-radius:4px; border:1px solid var(--line); }
   .edhead .nm { font-size:22px; font-weight:700; }
@@ -56,7 +54,7 @@
   .adv summary::after { content:" ▾"; }
   .adv[open] summary { color:var(--text); }
   .adv.on summary { color:var(--accent); }
-  .advmenu { position:absolute; right:0; top:100%; z-index:5; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px; white-space:nowrap; }
+  .advmenu { display:flex; flex-direction:column; gap:6px; position:absolute; right:0; top:100%; z-index:5; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px; white-space:nowrap; }
   .edbody { display:flex; gap:20px; align-items:flex-start; }
   .edcols { display:flex; gap:14px; margin:6px 0 14px; align-items:flex-start; flex:none; }
   .edside { flex:none; width:250px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
@@ -159,7 +157,7 @@
 </head>
 <body>
 <header>
-  <h1>D2 Vault Cleaner <span class="muted devonly" style="font-size:13px;font-weight:400">dev</span></h1>
+  <h1>D2 Vault Cleaner</h1>
   <span><span id="account" class="muted"></span> <span id="build" class="muted" style="font-size:11px;margin-left:10px"></span></span>
 </header>
 <main>
@@ -176,7 +174,7 @@
   </section>
 
   <section id="app" hidden>
-    <div class="card devonly">
+    <div class="card" id="dataCard" hidden>
       <h2>Data</h2>
       <div class="rules" style="margin:0 0 10px">
         <label><input type="radio" name="src" id="srcVault" value="vault" checked> My vault</label>
@@ -200,9 +198,12 @@
       <button id="pageTabArmor">Armor</button>
       <button id="pageTabFarming">Farming</button>
       <span style="flex:1"></span>
-      <details class="adv devonly" id="advMenu">
+      <details class="adv" id="advMenu">
         <summary>Advanced</summary>
-        <div class="advmenu"><button id="pageTabEditor" class="small">Edit my weapon list</button></div>
+        <div class="advmenu">
+          <button id="pageTabEditor" class="small">Edit my weapon list</button>
+          <button id="advData" class="small">Scan a DIM export instead</button>
+        </div>
       </details>
     </div>
 
@@ -241,7 +242,7 @@
     </div>
     </div>
 
-    <div id="pageEditor" class="devonly" hidden>
+    <div id="pageEditor" hidden>
     <div class="card">
       <h2>Rank a weapon's perks</h2>
       <div class="controls">
@@ -361,15 +362,6 @@ const CONFIG = {
   clientId: "56678",
 };
 
-/* Dev mode (DIM export input, list editor, your own list): open the page with ?dev, ?dev=0 to leave.
-   Kept for the browser tab (sessionStorage), so it survives the Bungie sign-in round trip. Not a secret: anyone can add ?dev. */
-const DEV = (() => {
-  const q = new URLSearchParams(location.search).get("dev");
-  try {
-    if (q != null) { if (q === "0") sessionStorage.removeItem("d2v_dev"); else sessionStorage.setItem("d2v_dev", "1"); }
-    return sessionStorage.getItem("d2v_dev") === "1";
-  } catch { return q != null && q !== "0"; }
-})();
 /* Your lists. The page reads the copies in this repo's data/ folder, which a GitHub Action (.github/workflows/sync-lists.yml)
    refreshes from the published sheet daily or on demand. If a copy is missing it falls back to the sheet itself, and a link
    entered in Settings overrides both. Keep these links in step with the workflow's.
@@ -387,7 +379,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:20";
+const BUILD = "2026-12-02 18:35";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -679,9 +671,9 @@ const myList = () => (myListMem ||= store.get("d2v_mylist") || {});
 const rollsOf = e => (e?.rolls || (e?.prio ? [e.prio] : [])).filter(p => p.some(Boolean));
 const pad11 = picks => Array.from({ length: 11 }, (_, k) => picks[k] || "");
 
-/* Dev: your own list (made in the editor, saved in this browser) replaces the sheet's rows for the weapons it has. */
+/* Your own list (made in the editor, saved in this browser) replaces the sheet's rows for the weapons it has. */
 function applyMine(tiers) {
-  if (!DEV || !$("useMine").checked) return tiers;
+  if (!$("useMine").checked) return tiers;
   for (const e of Object.values(myList())) { const r = rollsOf(e); if (r.length) tiers[norm(baseName(e.name))] = r.map(p => tierRow(e.name, p)); }
   return tiers;
 }
@@ -702,7 +694,7 @@ async function loadTiered() {
   }
   // A copy, so your own list (applied below) never shows up as if it were the sheet's rows.
   state.sheetTiers = { ...tiers };
-  const mine = DEV ? myList() : {};
+  const mine = myList();
   applyMine(tiers);
   if (Object.keys(mine).length) log(`My list: ${Object.keys(mine).length} weapons${$("useMine").checked ? "" : " (not used)"}.`);
   log(`Weapon list loaded (${Object.keys(tiers).length} weapons).`);
@@ -1514,7 +1506,7 @@ function judgeExotics(exotics, list) {
   return exotics;
 }
 
-/* ==================== LIST EDITOR (dev) ====================
+/* ==================== LIST EDITOR ====================
    Pick a weapon, click its perks in order of importance, save. The ranking is the list row: pick 1 = Priority 1, and so on,
    so scoring is unchanged. Saved in this browser (localStorage "d2v_mylist"); can be exported as a CSV in the sheet's format. */
 const ed = { name: null, hash: null, picks: [], rolls: [], roll: 0 };
@@ -1906,7 +1898,7 @@ function wireEditor() {
   edRenderList();
 }
 
-/* ==================== DIM EXPORT INPUT (dev) ==================== */
+/* ==================== DIM EXPORT INPUT ==================== */
 /* The exports' text, remembered in this browser (d2v_dev_weapons / d2v_dev_armor) when it fits. */
 const csvText = { weapons: null, armor: null };
 function wireExportInput() {
@@ -1934,6 +1926,7 @@ function setSource(src, rescan = true) {
   $("srcExport").checked = src === "export";
   $("exportBox").hidden = src !== "export";
   $("fileStatus").hidden = src !== "export";
+  if (src === "export") $("dataCard").hidden = false;
   $("account").textContent = src === "vault" ? (state.membership?.name || "My vault") : "DIM export";
   if (rescan && (src === "export" ? csvText.weapons : state.token)) busy(scan);
 }
@@ -2208,7 +2201,7 @@ async function scan() {
   try { await scanArmor(); } catch (e) { log("Armor error: " + e.message); }
 }
 
-/* Your armor (legendary and exotic), described: from your vault, or from the DIM export in dev. Null if there's nothing to read. */
+/* Your armor (legendary and exotic), described: from your vault, or from a DIM export. Null if there's nothing to read. */
 async function readAllArmor() {
   if (state.source !== "vault") {
     if (!csvText.armor) { log("Load a DIM armor export to check armor."); return null; }
@@ -2292,8 +2285,10 @@ function wirePages() {
   $("pageTabArmor").onclick = () => showPage("armor");
   $("pageTabFarming").onclick = () => showPage("farming");
   $("pageTabEditor").onclick = () => { $("advMenu").open = false; showPage("editor"); };
+  // The vault / DIM export choice, hidden until you ask for it (or are already using an export).
+  $("advData").onclick = () => { $("advMenu").open = false; $("dataCard").hidden = !$("dataCard").hidden; };
   const saved = store.get("d2v_page");
-  showPage(saved === "armor" || saved === "farming" || (saved === "editor" && DEV) ? saved : "weapons");
+  showPage(saved === "armor" || saved === "farming" || saved === "editor" ? saved : "weapons");
 }
 
 function wireFarmingPage() {
@@ -2331,7 +2326,6 @@ function wireArmorPage() {
 }
 
 async function init() {
-  if (DEV) document.body.classList.add("dev");
   $("build").textContent = "build " + BUILD;
   wire();
   if (!CONFIG.apiKey || CONFIG.apiKey.startsWith("PASTE") || !CONFIG.clientId || CONFIG.clientId.startsWith("PASTE")) { $("setup").hidden = false; return; }
@@ -2340,15 +2334,7 @@ async function init() {
   if (t && t.expires > Date.now()) state.token = t;
   $("btnSignOut").hidden = !state.token;
   if (!state.token) $("signin").hidden = false;
-  if (!DEV) {
-    // Public page: your vault only.
-    state.source = "vault";
-    if (!state.token) return;
-    $("app").hidden = false;
-    await busy(scan);
-    return;
-  }
-  // Dev: your vault (if signed in) or a DIM export.
+  // Your vault (if signed in) or a DIM export (Advanced menu). The editor works without signing in too.
   $("app").hidden = false;
   wireExportInput();
   // Default to your vault when signed in; otherwise the last export, if any.

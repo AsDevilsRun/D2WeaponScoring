@@ -5,15 +5,15 @@ A Destiny 2 vault cleaner: it scores your legendary weapons and armor against yo
 ## Layout
 
 - `vault.html` is currently the whole app: HTML, CSS and JS in one file, with no build step or dependencies. That's how it grew, not a rule; splitting files or adding libraries is open for discussion.
-- There is no `dev.html`. Dev features live in `vault.html` behind a flag (see Dev mode).
+- There is no `dev.html` and no dev mode; less-used features sit under the Advanced menu (see Advanced menu).
 - The script runs top to bottom in these sections (each opens with a `/* ==== NAME ==== */` banner):
-  - **SETUP:** config, `DEV`, the sheet links, `BUILD`, `state`.
+  - **SETUP:** config, the sheet links, `BUILD`, `state`.
   - **HELPERS:** `el()` builds DOM elements, plus `store`, the per-update caches (`loadCache`/`saveCache`), `fetchText`, `parseCSV`, and `renderStats`/`dimSearch`/`tag`/`icon`, which both pages use.
   - **BUNGIE:** `bungie()`, `itemDef`, `manifestFile`, `eachLimited`, `profileItems`, sign-in, `loadDefs`, `loadWeapons`.
   - **WEAPONS:** the list, perk columns and pools, scoring, and rendering (`render` → `weaponRow` → `perkGrid`).
   - **ARMOR:** set and plug data, fit scoring, `solveGroup`, `armorBuilds`/`keepSpares`/`knockout`, rendering (`renderArmor` → `targetBox`, `armorRow`), and exotics.
   - **FARMING:** `loadFarmList`, `farmScores`, `renderFarming` → `farmRow`.
-  - **LIST EDITOR** (dev) and **DIM EXPORT INPUT** (dev).
+  - **LIST EDITOR** and **DIM EXPORT INPUT**.
   - **SCANNING:** `scan` (weapons, then `scanFarming`, then `scanArmor`), `readAllArmor`.
   - **PAGE:** the `wire*` functions and `init`.
 
@@ -26,13 +26,13 @@ A Destiny 2 vault cleaner: it scores your legendary weapons and armor against yo
 - Never cache a failed lookup. Add it to the session-only `failed` set instead, so the next visit retries.
 - Bungie's `/Platform` calls go through `bungie()`, which handles throttling and expired sessions.
 
-## Dev mode
+## Advanced menu
 
-- Open `vault.html?dev` to turn it on and `?dev=0` to turn it off. It's kept in `sessionStorage` (`d2v_dev`), so it survives the OAuth round trip and is limited to one tab.
-- Dev-only elements carry `class="devonly"`; CSS hides them unless `body.dev` is set. In JS, check `DEV`.
-- Dev adds: DIM CSV export as a data source, the perk-ranking editor (under Advanced), and "my list" (`d2v_mylist`), which replaces sheet rows when scanning.
-- The editor is intentionally hidden from the public page for now. Don't expose it without being asked.
-- This is hiding, not security: the repo is public.
+- There is no dev mode any more (no `?dev`, `DEV` or `devonly`): everything is on the one public page.
+- The Advanced dropdown (right of the page tabs) holds the less-used parts:
+  - **Edit my weapon list:** the perk-ranking editor and "my list" (`d2v_mylist`), which replaces sheet rows when scanning ("Use my list"). It works without signing in.
+  - **Scan a DIM export instead:** shows the Data card (vault or DIM CSV export as the source). The card shows by itself when an export is in use.
+- The owner is the only user, so changes can go straight to main.
 
 ## Bungie
 
@@ -55,7 +55,7 @@ The lists (constants near the top of the script):
 - **Exotic list** `EXOTIC_CSV` (gid 133060317): `Class, Exotic, Archetype, Tertiary`.
 - **Farming list** `FARM_CSV` (gid 1626558071, the Worth Farming tab): only `Source, Item, Why` are read, to give each weapon its activity and reason. The weapon list decides what's worth farming: Worth Farming rows for anything not on it (armor sets, dropped weapons) are ignored. The tab's other columns (Have?, the unnamed TRUE/FALSE, Score) are worked out live instead.
 - `parseCSV` repairs text that went through the wrong encoding when pasted into Sheets ("Ir YÃ»t" becomes "Ir Yût", "HÃ¤kke" becomes "Häkke"); see `fixText`.
-- **DIM exports** (dev only): the Weapons and Armor CSVs from DIM's Settings → Spreadsheets. They rely on the columns `Perks N` (a `*` suffix marks the selected perk), `Id`, `Hash`, `Rarity`, `Crafted`, `Locked`, `Archetype`, `Tertiary Stat`, `Tuning Stat`, `Total (Base)` and `Source`.
+- **DIM exports** (Advanced → Scan a DIM export instead): the Weapons and Armor CSVs from DIM's Settings → Spreadsheets. They rely on the columns `Perks N` (a `*` suffix marks the selected perk), `Id`, `Hash`, `Rarity`, `Crafted`, `Locked`, `Archetype`, `Tertiary Stat`, `Tuning Stat`, `Total (Base)` and `Source`.
 
 ## Scoring (intended behavior; don't "fix" it)
 
@@ -100,8 +100,8 @@ There are no automated tests in the repo. Before handing back a change:
 
 1. Run a syntax check: extract the `<script>` body and run `node --check` on it.
 2. Test logic changes (scoring, `solveGroup`) in Node with `vm`, using stub DOM and `localStorage` globals. Append the test code to the script text so it can see the top-level `const`s, and strip the final `init();`. For the solver, compare against a brute-force assignment on small random cases.
-3. Check the page in headless Chrome (Playwright) served from localhost. Mock `www.bungie.net/Platform/...`, the manifest JSON files and the `docs.google.com` CSVs with `page.route`. Check both the public view (`vault.html`) and dev mode (`vault.html?dev` with DIM CSVs loaded) for page errors.
-4. For a refactor, save the old file first and run both versions on the same mock data. Use vault mode with a mocked profile, and dev mode with mock DIM exports. Compare the stats, DIM searches, table and set-box HTML (before and after option toggles), and the editor's HTML; they must match exactly.
+3. Check the page in headless Chrome (Playwright) served from localhost. Mock `www.bungie.net/Platform/...`, the manifest JSON files and the `docs.google.com` CSVs with `page.route`. Check the page signed in (mocked profile) and with DIM CSVs loaded, plus the editor, for page errors.
+4. For a refactor, save the old file first and run both versions on the same mock data. Use vault mode with a mocked profile, and export mode with mock DIM exports. Compare the stats, DIM searches, table and set-box HTML (before and after option toggles), and the editor's HTML; they must match exactly.
 5. The real Bungie sign-in can only be checked on the live site.
 
 ## Deploying
