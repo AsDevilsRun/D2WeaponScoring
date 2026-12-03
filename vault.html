@@ -150,6 +150,11 @@
   .act b { font-weight:700; margin-left:4px; }
   .meter { display:inline-block; width:70px; height:6px; border-radius:3px; background:var(--line); vertical-align:middle; margin-right:8px; overflow:hidden; }
   .meter i { display:block; height:100%; }
+  .aebuild .controls { margin-bottom:8px; }
+  .aebuild input[type=text] { width:220px; }
+  .aerows { display:inline-grid; grid-template-columns:auto repeat(3, minmax(0, 180px)); gap:4px 10px; align-items:center; }
+  .aerows .gl { font-size:11px; color:var(--dim); }
+  .aerows select { padding:4px 8px; }
   .farmsrc { cursor:pointer; }
   .farmsrc:hover { color:var(--accent); }
   td img.st-junk { outline:2px solid var(--bad); } td img.st-part { outline:2px solid var(--warn); } td img.st-ok { outline:2px solid var(--good); }
@@ -202,6 +207,7 @@
         <summary>Advanced</summary>
         <div class="advmenu">
           <button id="pageTabEditor" class="small">Edit my weapon list</button>
+          <button id="pageTabArmorEditor" class="small">Edit my armor list</button>
           <button id="advData" class="small">Scan a DIM export instead</button>
         </div>
       </details>
@@ -278,6 +284,25 @@
         <button id="edWipe" class="small">Delete my list</button>
       </div>
       <div id="edList" class="edlist"></div>
+    </div>
+    </div>
+
+    <div id="pageArmorEditor" hidden>
+    <div class="card">
+      <h2>My armor list <span class="muted" style="text-transform:none;letter-spacing:0" id="aeCount"></span></h2>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">Each set is 5 pieces: pick the class and set, then the archetype, tertiary stat and tuning you want on each piece (blank = any). Which piece ends up in which slot doesn't matter. Untick "Set bonus required" to let pieces come from any set, preferring this one.</div>
+      <div class="rules" style="margin:0 0 10px">
+        <label><input type="checkbox" id="useMyArmor" checked> Use my armor list when scanning (it replaces the sheet's rows for the same class and set)</label>
+      </div>
+      <div class="controls">
+        <button id="aeAdd" class="small">Add a set</button>
+        <button id="aeImport" class="small">Copy the sheet's armor list into mine</button>
+        <button id="aeExport" class="small">Download as CSV</button>
+        <span style="flex:1"></span>
+        <button id="aeSave" class="primary">Save</button>
+      </div>
+      <datalist id="aeSets"></datalist>
+      <div id="aeBuilds"></div>
     </div>
     </div>
 
@@ -379,7 +404,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:35";
+const BUILD = "2026-12-02 18:55";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -570,8 +595,10 @@ async function loadMembership() {
   $("account").textContent = state.membership.name;
 }
 
-/* Item names (weapons) and plug names, from Bungie's item list. Downloaded once per session. */
-async function loadDefs() {
+/* Item names (weapons) and plug names, from Bungie's item list. Downloaded once per session, and only once even when
+   a scan and an editor ask for it at the same time. */
+const loadDefs = () => (state.defs ? Promise.resolve() : (state.defsOnce ||= loadDefsNow().finally(() => { state.defsOnce = null; })));
+async function loadDefsNow() {
   if (state.defs) return;
   const man = await bungie("/Destiny2/Manifest/");
   state.manifestVersion = man.version;
@@ -1898,6 +1925,147 @@ function wireEditor() {
   edRenderList();
 }
 
+/* ==================== ARMOR LIST EDITOR ====================
+   Your own armor sets, saved in this browser ("d2v_myarmor"), in the armor sheet's shape: class, set, set bonus required,
+   and 5 pieces of archetype / tertiary / tuning (blank = any). When used, they replace the sheet's rows for the same
+   class and set, and scoring is unchanged. */
+const ARMOR_STATS = ["Weapons", "Health", "Class", "Grenade", "Super", "Melee"];
+const ae = { builds: [], saved: "[]", loaded: false };
+const myArmor = () => store.get("d2v_myarmor") || [];
+// Class + set, by the game's set name once it's known, so "Spire" in your list replaces "TM Custom" in the sheet.
+const aeKey = b => { const r = state.setNames && b.set ? resolveSet(b.set) : null; return norm(b.cls) + "|" + norm(r?.name || b.set); };
+const aeBlank = () => ({ cls: "", set: "", bonus: true, rows: Array.from({ length: 5 }, () => ({ archetype: "", tertiary: "", tuning: "" })) });
+
+/* The armor list a scan uses: the sheet's rows, with your sets in place of the sheet's for the same class and set. */
+function applyMyArmor(list) {
+  if (!$("useMyArmor").checked) return list;
+  const mine = myArmor().filter(b => b.cls && b.set);
+  if (!mine.length) return list;
+  const keys = new Set(mine.map(aeKey));
+  return [...list.filter(r => !keys.has(aeKey(r))),
+    ...mine.flatMap(b => b.rows.map(r => ({ cls: b.cls, set: b.set, archetype: r.archetype, tertiary: r.tertiary, tuning: r.tuning, setPreferred: !b.bonus })))];
+}
+/* Re-judge your last scan's armor with the list as it is now. False if there's no scan yet. */
+function aeApply() {
+  if (!state.sheetArmorList || !state.armorResults) return false;
+  state.armorList = applyMyArmor(state.sheetArmorList);
+  knockout(state.armorResults.filter(a => a.def.tier !== TIER_EXOTIC), state.armorList);
+  renderArmor();
+  return true;
+}
+
+/* First visit to the page: your saved sets, and the game's set names for the suggestions and the ✓ check. */
+function aeOpen() {
+  if (ae.loaded) return;
+  ae.loaded = true;
+  ae.builds = myArmor();
+  ae.saved = JSON.stringify(ae.builds);
+  aeRender();
+  busy(async () => {
+    await loadDefs();
+    await loadSets();
+    $("aeSets").replaceChildren(...[...new Set(state.setNames)].sort().map(n => el("option", { value: n })));
+    aeRender();
+  });
+}
+
+const aeChanged = () => JSON.stringify(ae.builds) !== ae.saved;
+function aeSaveState() {
+  const changed = aeChanged();
+  $("aeSave").disabled = !changed;
+  $("aeSave").textContent = changed ? "Save" : "Saved";
+  $("aeCount").textContent = `· ${ae.builds.length ? ae.builds.length + " set" + (ae.builds.length > 1 ? "s" : "") : "empty"}${changed ? " · unsaved changes" : ""}`;
+}
+
+/* What the game makes of a set name: ✓ when it's exact, the set it resolves to, or why it can't be read. */
+function aeCheckSet(b, out) {
+  out.className = "muted";
+  if (!b.set.trim() || !state.setNames) { out.textContent = ""; return; }
+  const r = resolveSet(b.set);
+  if (r.error) { out.textContent = "⚠ " + r.error; out.className = "bad"; }
+  else if (r.name === ANY_SET) out.textContent = "any set";
+  else if (norm(r.name) === norm(b.set)) { out.textContent = "✓"; out.className = "good"; }
+  else out.textContent = "→ " + r.name;
+}
+
+function aeRender() {
+  const archetypes = [...ARCHETYPE_NAMES].map(cap).sort();
+  // A dropdown whose blank choice means "any"; a value from the sheet that isn't in the list (e.g. "Melee/Grenade") is kept.
+  const sel = (value, options, set, blank = "any") => {
+    const s = el("select");
+    s.append(new Option(blank, ""), ...options.map(o => new Option(o, o)));
+    if (value && !options.includes(value)) s.append(new Option(value, value));
+    s.value = value || "";
+    s.onchange = () => { set(s.value); aeSaveState(); };
+    return s;
+  };
+  $("aeBuilds").replaceChildren(...ae.builds.map((b, bi) => {
+    const check = el("span");
+    const setBox = el("input", { type: "text", value: b.set, placeholder: "Set, e.g. TM Custom" });
+    setBox.setAttribute("list", "aeSets");
+    setBox.oninput = () => { b.set = setBox.value; aeCheckSet(b, check); aeSaveState(); };
+    aeCheckSet(b, check);
+    const bonus = el("input", { type: "checkbox", checked: b.bonus });
+    bonus.onchange = () => { b.bonus = bonus.checked; aeSaveState(); };
+    const del = el("button", { className: "xbtn", textContent: "×", title: "Delete this set" });
+    armedButton(del, "Delete?", () => { ae.builds.splice(bi, 1); aeRender(); });
+    const grid = el("div", { className: "aerows" }, el("span"), ...["Archetype", "Tertiary", "Tuning"].map(t => el("span", { className: "gl", textContent: t })));
+    b.rows.forEach((r, ri) => grid.append(el("span", { className: "gl", textContent: "Piece " + (ri + 1) }),
+      sel(r.archetype, archetypes, v => { r.archetype = v; }), sel(r.tertiary, ARMOR_STATS, v => { r.tertiary = v; }), sel(r.tuning, ARMOR_STATS, v => { r.tuning = v; })));
+    return el("div", { className: "target aebuild" },
+      el("div", { className: "controls" }, sel(b.cls, CLASS_NAMES, v => { b.cls = v; }, "Class…"), setBox, check,
+        el("label", {}, bonus, " Set bonus required"), el("span", { style: "flex:1" }), del),
+      grid);
+  }));
+  aeSaveState();
+}
+
+function wireArmorEditor() {
+  const saved = store.get("d2v_useMyArmor");
+  if (saved != null) $("useMyArmor").checked = saved;
+  $("useMyArmor").onchange = () => { store.set("d2v_useMyArmor", $("useMyArmor").checked); aeApply(); };
+  $("aeAdd").onclick = () => { ae.builds.push(aeBlank()); aeRender(); };
+  $("aeSave").onclick = () => {
+    // Drop sets you added but never filled in.
+    const keep = ae.builds.filter(b => b.cls || b.set.trim() || b.rows.some(r => r.archetype || r.tertiary || r.tuning));
+    if (!store.set("d2v_myarmor", keep, true)) { log("ERROR: couldn't save your armor list: browser storage is full or blocked. Download it as CSV before closing this page."); return; }
+    ae.builds = keep;
+    ae.saved = JSON.stringify(keep);
+    aeRender();
+    log(`Saved your armor list (${keep.length} set${keep.length === 1 ? "" : "s"}).` + (aeApply() ? " Your last scan was updated." : " Scan to use it."));
+  };
+  // The sheet's rows as sets (five rows each, as scanning groups them); sets you already have are left alone.
+  $("aeImport").onclick = () => busy(async () => {
+    const list = state.sheetArmorList || await loadArmorList();
+    const have = new Set(ae.builds.map(aeKey));
+    const groups = new Map();
+    for (const r of list) {
+      if (have.has(aeKey(r))) continue;
+      const k = aeKey(r) + "|" + r.setPreferred;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    let n = 0;
+    for (const rows of groups.values()) for (let i = 0; i < rows.length; i += 5) {
+      const b = aeBlank();
+      b.cls = CLASS_NAMES.find(c => norm(c) === norm(rows[i].cls)) || rows[i].cls;
+      b.set = rows[i].set;
+      b.bonus = !rows[i].setPreferred;
+      rows.slice(i, i + 5).forEach((r, j) => { b.rows[j] = { archetype: r.archetype, tertiary: r.tertiary, tuning: r.tuning }; });
+      ae.builds.push(b);
+      n++;
+    }
+    aeRender();
+    log(`Copied ${n} sets from the sheet. Press Save to keep them.`);
+  });
+  $("aeExport").onclick = () => {
+    const q = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    const lines = ["Class,Set,Archetype,Tertiary,Tuning,Set Bonus"];
+    for (const b of ae.builds) for (const r of b.rows) lines.push([b.cls, b.set, r.archetype, r.tertiary, r.tuning, b.bonus ? "Y" : "N"].map(v => q(v || "")).join(","));
+    el("a", { href: URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" })), download: "armor-list.csv" }).click();
+  };
+}
+
 /* ==================== DIM EXPORT INPUT ==================== */
 /* The exports' text, remembered in this browser (d2v_dev_weapons / d2v_dev_armor) when it fits. */
 const csvText = { weapons: null, armor: null };
@@ -2220,8 +2388,10 @@ async function readAllArmor() {
 
 async function scanArmor() {
   store.set("d2v_armor_url", $("armorUrl").value.trim());
-  const list = await loadArmorList();
+  state.sheetArmorList = await loadArmorList();
   await loadSets();
+  const list = applyMyArmor(state.sheetArmorList);
+  if (list !== state.sheetArmorList) log(`My armor list: ${myArmor().length} sets.`);
   const allArmor = await readAllArmor();
   if (!allArmor) return;
   const armor = allArmor.filter(a => a.def.tier === TIER_LEGENDARY);
@@ -2271,13 +2441,15 @@ function wire() {
   wireArmorPage();
   wireFarmingPage();
   wireEditor();
+  wireArmorEditor();
 }
 
-const PAGES = { weapons: ["pageWeapons", "pageTabWeapons"], armor: ["pageArmor", "pageTabArmor"], farming: ["pageFarming", "pageTabFarming"], editor: ["pageEditor", "pageTabEditor"] };
+const PAGES = { weapons: ["pageWeapons", "pageTabWeapons"], armor: ["pageArmor", "pageTabArmor"], farming: ["pageFarming", "pageTabFarming"], editor: ["pageEditor", "pageTabEditor"], armorEditor: ["pageArmorEditor", "pageTabArmorEditor"] };
 function showPage(p) {
   for (const [k, [pageId, tabId]] of Object.entries(PAGES)) { $(pageId).hidden = k !== p; $(tabId).classList.toggle("on", k === p); }
-  $("advMenu").classList.toggle("on", p === "editor"); // the editor's tab lives in this menu, so light up the menu instead
+  $("advMenu").classList.toggle("on", p === "editor" || p === "armorEditor"); // the editors' tabs live in this menu, so light up the menu instead
   if (p === "editor" && state.defs) edNamesIndex();
+  if (p === "armorEditor") aeOpen();
   store.set("d2v_page", p);
 }
 function wirePages() {
@@ -2285,10 +2457,11 @@ function wirePages() {
   $("pageTabArmor").onclick = () => showPage("armor");
   $("pageTabFarming").onclick = () => showPage("farming");
   $("pageTabEditor").onclick = () => { $("advMenu").open = false; showPage("editor"); };
+  $("pageTabArmorEditor").onclick = () => { $("advMenu").open = false; showPage("armorEditor"); };
   // The vault / DIM export choice, hidden until you ask for it (or are already using an export).
   $("advData").onclick = () => { $("advMenu").open = false; $("dataCard").hidden = !$("dataCard").hidden; };
   const saved = store.get("d2v_page");
-  showPage(saved === "armor" || saved === "farming" || saved === "editor" ? saved : "weapons");
+  showPage(saved === "armor" || saved === "farming" || saved === "editor" || saved === "armorEditor" ? saved : "weapons");
 }
 
 function wireFarmingPage() {

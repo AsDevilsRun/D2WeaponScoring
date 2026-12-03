@@ -31,6 +31,7 @@ A Destiny 2 vault cleaner: it scores your legendary weapons and armor against yo
 - There is no dev mode any more (no `?dev`, `DEV` or `devonly`): everything is on the one public page.
 - The Advanced dropdown (right of the page tabs) holds the less-used parts:
   - **Edit my weapon list:** the perk-ranking editor and "my list" (`d2v_mylist`), which replaces sheet rows when scanning ("Use my list"). It works without signing in.
+  - **Edit my armor list:** your own armor sets (`d2v_myarmor`): class, set, "Set bonus required", and 5 pieces of archetype / tertiary / tuning (blank = any), in the armor sheet's shape. With "Use my armor list" (`d2v_useMyArmor`) on, `applyMyArmor` swaps them in for the sheet's rows of the same class and set (compared by the resolved set name, so "Spire" replaces "TM Custom"). Saving re-runs `knockout` on the last scan.
   - **Scan a DIM export instead:** shows the Data card (vault or DIM CSV export as the source). The card shows by itself when an export is in use.
 - The owner is the only user, so changes can go straight to main.
 
@@ -86,8 +87,8 @@ The lists (constants near the top of the script):
 
 ## Browser storage (localStorage, about 5 MB per origin)
 
-- **Irreplaceable:** `d2v_mylist`.
-- **Settings:** `d2v_page`, `d2v_tiered_url`, `d2v_armor_url`, `d2v_farm_url`, `d2v_excluded`, `d2v_useMine`, `d2v_opt*`.
+- **Irreplaceable:** `d2v_mylist`, `d2v_myarmor`.
+- **Settings:** `d2v_page`, `d2v_tiered_url`, `d2v_armor_url`, `d2v_farm_url`, `d2v_excluded`, `d2v_useMine`, `d2v_useMyArmor`, `d2v_opt*`.
 - **Session:** `d2v_token`, `d2v_oauth_state`.
 - **Rebuildable** (cleared first when an important save doesn't fit):
   - the per-manifest caches `d2v_wpools_<v>`, `d2v_wperk_<v>`, `d2v_plugs_<v>` and `d2v_wmeta4_<v>`, pruned by `pruneCaches` when the version changes
