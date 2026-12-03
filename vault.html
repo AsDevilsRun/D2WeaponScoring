@@ -55,6 +55,7 @@
   .adv summary::-webkit-details-marker { display:none; }
   .adv summary::after { content:" ▾"; }
   .adv[open] summary { color:var(--text); }
+  .adv.on summary { color:var(--accent); }
   .advmenu { position:absolute; right:0; top:100%; z-index:5; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px; white-space:nowrap; }
   .edbody { display:flex; gap:20px; align-items:flex-start; }
   .edcols { display:flex; gap:14px; margin:6px 0 14px; align-items:flex-start; flex:none; }
@@ -386,7 +387,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:05";
+const BUILD = "2026-12-02 18:20";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -1548,6 +1549,7 @@ async function edOpen(name) {
   const idx = edNamesIndex();
   const hashes = idx[name];
   if (!hashes) { $("edInfo").textContent = "No legendary weapon by that name."; return; }
+  ed.opened = name;
   ed.name = baseName(name); // one ranking per weapon, shared by its Adept/Timelost versions (as scoring groups them)
   // Every version: same base name (Adept, Timelost and reissues included). Start on one you own, else the newest.
   const owned = new Set((state.results || []).map(w => w.hash));
@@ -1672,14 +1674,17 @@ const edLeave = () => !edDirty() || confirm("You have unsaved picks for this rol
 function edSaveState() {
   const n = ed.rolls.length, dirty = edDirty(), inMine = !!(ed.name && myList()[norm(ed.name)]);
   const save = $("edSave"), add = $("edSaveNew");
-  save.hidden = !n;
+  // Nothing to save or clear until a weapon is open.
+  for (const id of ["edSaveNew", "edClear", "edRemove"]) $(id).hidden = !ed.name;
+  save.hidden = !n || !ed.name;
   save.disabled = !dirty && inMine;
   save.textContent = !inMine ? "Save to my list" : !dirty ? "Saved" : n > 1 ? `Save roll ${ed.roll + 1}` : "Save";
   save.className = save.disabled ? "" : "primary";
   add.textContent = n ? "Add as another roll" : "Save to my list";
   add.className = n ? "" : "primary";
   add.disabled = !ed.picks.length;
-  $("edInfo").textContent = ed.name ? (dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The sheet's ranking (not in your list yet)." : "Not ranked yet.") : "";
+  $("edInfo").textContent = ed.name ? (dirty ? "Unsaved changes." : inMine ? "Your saved ranking." : n ? "The sheet's ranking (not in your list yet)." : "Not ranked yet.")
+    : "Type a weapon's name, then pick it from the list (or press Enter).";
 }
 
 /* Icon, name, and slot / element / type / ammo / frame as chips. */
@@ -1827,11 +1832,19 @@ function edFindName(text) {
 const edDefs = () => (state.defsLoading ||= loadDefs().then(edNamesIndex).finally(() => { state.defsLoading = null; }));
 
 function wireEditor() {
-  $("edSearch").onchange = () => {
-    const typed = $("edSearch").value.trim();
-    if (!typed || !edLeave()) return;
-    busy(async () => { await edDefs(); const n = edFindName(typed); $("edSearch").value = n; await edOpen(n); });
+  // A name picked from the suggestions (or typed in full) opens at once; anything else opens on Enter, matched loosely.
+  const edGo = typed => {
+    if (!typed) return;
+    busy(async () => {
+      await edDefs();
+      const n = edFindName(typed);
+      $("edSearch").value = n;
+      if (n === ed.opened || !edLeave()) return;
+      await edOpen(n);
+    });
   };
+  $("edSearch").oninput = () => { const v = $("edSearch").value.trim(); if (state.edIndex?.[v]) edGo(v); };
+  $("edSearch").onchange = () => edGo($("edSearch").value.trim());
   // Fill the name suggestions as soon as you click into the box.
   $("edSearch").onfocus = () => { if (state.defs) edNamesIndex(); else edDefs().catch(e => log("Error: " + e.message)); };
   $("edClear").onclick = () => { ed.picks = []; edRender(); };
@@ -1888,6 +1901,7 @@ function wireEditor() {
   armedButton($("edWipe"), "Click again to delete everything", () => { edSaveList({}); log("Your list was deleted."); }, 4000);
   const saved = store.get("d2v_useMine");
   if (saved != null) $("useMine").checked = saved;
+  edRollControls(); // the empty state: hint shown, save buttons hidden
   $("useMine").onchange = () => { store.set("d2v_useMine", $("useMine").checked); edApply(); };
   edRenderList();
 }
@@ -2269,6 +2283,7 @@ function wire() {
 const PAGES = { weapons: ["pageWeapons", "pageTabWeapons"], armor: ["pageArmor", "pageTabArmor"], farming: ["pageFarming", "pageTabFarming"], editor: ["pageEditor", "pageTabEditor"] };
 function showPage(p) {
   for (const [k, [pageId, tabId]] of Object.entries(PAGES)) { $(pageId).hidden = k !== p; $(tabId).classList.toggle("on", k === p); }
+  $("advMenu").classList.toggle("on", p === "editor"); // the editor's tab lives in this menu, so light up the menu instead
   if (p === "editor" && state.defs) edNamesIndex();
   store.set("d2v_page", p);
 }
