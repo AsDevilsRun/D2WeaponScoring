@@ -359,6 +359,7 @@
       <h2>Activities <span class="muted" style="text-transform:none;letter-spacing:0">· your worst score there · click one to see what to farm</span></h2>
       <div class="acts" id="farmActs"></div>
       <h2>Weapons <span class="muted" style="text-transform:none;letter-spacing:0">· worst score first</span></h2>
+      <div class="muted" id="farmApiNote" style="font-size:12px;margin-bottom:8px" hidden>* Activity from Bungie's Collections: the weapon isn't on your Worth Farming tab.</div>
       <div class="tabs">
         <input type="text" id="farmFilter" class="filter" placeholder="Filter by weapon or activity">
         <span id="farmOnlyChip" class="only" hidden><span id="farmOnlyName"></span><button id="farmOnlyClear" title="All activities">×</button></span>
@@ -404,7 +405,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:14";
+const BUILD = "2026-12-02 18:23";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -2234,12 +2235,36 @@ async function loadFarmList() {
 }
 
 /* Score every weapon on your weapon list (state.tiers) from the scanned weapons (state.results). The activity comes
-   from the farming list (its first row for the weapon); a weapon it doesn't have goes under NO_ACTIVITY. */
-const NO_ACTIVITY = "Not on Worth Farming";
+   from the farming list (its first row for the weapon); for a weapon it doesn't have, from Bungie's Collections
+   (marked api, shown with *); with neither, the weapon goes under NO_ACTIVITY. */
+const NO_ACTIVITY = "No known source";
+/* Collections source text tidied into an activity name: "Source: Vesper's Host." -> "Vesper's Host", and Bungie's
+   longer sentences shortened to names like your sheet's ("Open Legendary engrams…" -> "World"). */
+const SOURCE_NAMES = [
+  [/random perks: this item cannot be reacquired/i, ""], // says nothing about where it drops
+  [/iron banner|lord saladin/i, "Iron Banner"],
+  [/nightfall/i, "Nightfall"],
+  [/commander zavala|\bstrikes?\b/i, "Strikes"],
+  [/legendary engrams|flashpoint/i, "World"],
+  [/dawning/i, "The Dawning"],
+  [/^"?([^"]+?)"? raid$|^found in the "([^"]+)" raid$/i, (m, a, b) => a || b],
+  [/^exploring (?:the )?(.+)$/i, (m, a) => a],
+  [/^(episode:? [^,]+?) (?:seasonal )?activities$/i, (m, a) => a],
+];
+const tidySource = s => {
+  let t = String(s || "").replace(/^\s*source:\s*/i, "").replace(/\.\s*$/, "").trim();
+  for (const [re, to] of SOURCE_NAMES) if (re.test(t)) { t = typeof to === "string" ? to : t.replace(re, to); break; }
+  return t.trim();
+};
+const apiSource = (...names) => { for (const n of names) { const s = tidySource(state.sourceByName?.[norm(n)]); if (s) return s; } return ""; };
 function farmScores(farmList) {
   const info = {};
   for (const f of farmList) info[norm(baseName(f.item))] ||= f;
-  const list = Object.entries(state.tiers || {}).map(([k, rows]) => ({ source: info[k]?.source || NO_ACTIVITY, item: rows[0].name }));
+  const list = Object.entries(state.tiers || {}).map(([k, rows]) => {
+    if (info[k]?.source) return { source: info[k].source, item: rows[0].name, api: false };
+    const s = apiSource(rows[0].name, baseName(rows[0].name));
+    return { source: s || NO_ACTIVITY, item: rows[0].name, api: !!s };
+  });
   const copies = {};
   for (const w of state.results) (copies[norm(baseName(w.def.name))] ||= []).push(w);
   const iconOf = farmIcons();
@@ -2279,13 +2304,15 @@ function renderFarming() {
   // Activities A–Z, so you can find the one you're about to play; each shows its worst score.
   const acts = {};
   for (const f of visible) {
-    const a = acts[f.source] ||= { name: f.source, n: 0, worst: null };
+    const a = acts[f.source] ||= { name: f.source, n: 0, worst: null, api: true };
     a.n++;
+    if (!f.api) a.api = false; // an activity only marked * when all of its weapons got it from the API
     if (a.worst == null || f.score < a.worst) a.worst = f.score;
   }
   const actList = Object.values(acts).sort((x, y) => (x.name === NO_ACTIVITY) - (y.name === NO_ACTIVITY) || x.name.localeCompare(y.name));
+  $("farmApiNote").hidden = !visible.some(f => f.api);
   $("farmActs").replaceChildren(...actList.map(a => {
-    const b = el("button", { className: "act" + (state.farmSource === a.name ? " on" : ""), title: `${a.n} weapon${a.n > 1 ? "s" : ""}` }, a.name, el("b", { textContent: pct(a.worst) }));
+    const b = el("button", { className: "act" + (state.farmSource === a.name ? " on" : ""), title: `${a.n} weapon${a.n > 1 ? "s" : ""}` + (a.api ? " · source from Bungie's Collections" : "") }, a.name + (a.api ? "*" : ""), el("b", { textContent: pct(a.worst) }));
     if (state.farmSource !== a.name) b.style.borderColor = scoreColor(a.worst);
     b.onclick = () => { state.farmSource = state.farmSource === a.name ? null : a.name; renderFarming(); };
     return b;
@@ -2311,7 +2338,9 @@ function farmRow(f) {
   }
   const tdN = el("td", {}, nm);
   const none = f.source === NO_ACTIVITY;
-  const src = el("span", { className: "farmsrc" + (none ? " muted" : ""), textContent: f.source, title: none ? "On your weapon list but not the Worth Farming tab: add it there to give it an activity" : "Show only this activity" });
+  const src = el("span", { className: "farmsrc" + (none ? " muted" : ""), textContent: f.source + (f.api ? "*" : ""),
+    title: none ? "Not on your Worth Farming tab, and Bungie's Collections has no source for it"
+      : f.api ? "From Bungie's Collections (not on your Worth Farming tab). Click to show only this activity" : "Show only this activity" });
   src.onclick = () => { state.farmSource = state.farmSource === f.source ? null : f.source; renderFarming(); };
   const tdS = el("td");
   {
@@ -2328,9 +2357,11 @@ function farmRow(f) {
 
 async function scanFarming() {
   store.set("d2v_farm_url", $("farmUrl").value.trim());
-  // Without the Worth Farming tab the scores still work; every weapon just goes under "Not on Worth Farming".
+  // Without the Worth Farming tab the scores still work; activities come from Bungie's Collections instead.
   try { state.farmList = await loadFarmList(); }
-  catch (e) { log(`Couldn't read the farming list (${e.message}), so weapons are shown without their activity. Is the Worth Farming tab published to the web?`); state.farmList = []; }
+  catch (e) { log(`Couldn't read the farming list (${e.message}), so activities come from Bungie's Collections only. Is the Worth Farming tab published to the web?`); state.farmList = []; }
+  // Bungie's Collections sources, for weapons the farming list doesn't have (also used for old raid armor).
+  try { await loadSources(); } catch (e) { log("Couldn't read Collections sources: " + e.message); }
   state.farm = farmScores(state.farmList);
   renderFarming();
 }

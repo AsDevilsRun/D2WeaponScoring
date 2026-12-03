@@ -80,7 +80,7 @@ The lists (constants near the top of the script):
   - Use A: pick an activity, see what you most need there. Use B: read down the worst scores and pick where to go.
   - Score = your best copy's points / the row's max. The max is the sum of the row's points, which is 90 when all 11 priorities are filled, matching the sheet's formula.
   - A weapon with several rolls shows the roll you're furthest from (the minimum). This differs from the sheet, which uses one particular roll.
-  - Exactly the weapons on the weapon list are shown; one missing from Worth Farming goes under "Not on Worth Farming".
+  - Exactly the weapons on the weapon list are shown; one missing from Worth Farming takes its activity from Bungie's Collections source (`apiSource`, shortened by `tidySource` / `SOURCE_NAMES`) and is marked with *; with neither it goes under "No known source". The Worth Farming tab is outdated: the weapon list is the authority on what's worth farming.
   - Activity buttons are A–Z, each showing your worst score there. Items are sorted worst first.
   - Clicking an item you own opens its copies on the Weapons page.
 - The DIM search is always `-tag:keep (id:… OR …)`.
