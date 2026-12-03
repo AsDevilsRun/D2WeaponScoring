@@ -135,6 +135,11 @@
   .armorgrid > .card { margin-bottom:0; }
   @media (max-width:1300px){ .armorgrid { grid-template-columns:minmax(0, 1fr); } }
   #pageArmor > .card:first-child { margin-bottom:14px; }
+  /* The Weapons page: settings and the DIM search in a narrow column that stays in view while you scroll the table beside it. */
+  .weapongrid { display:grid; grid-template-columns:minmax(300px, 400px) minmax(0, 1fr); gap:14px; align-items:start; }
+  .weapongrid > .side { position:sticky; top:12px; }
+  .weapongrid > .side > .card:last-child, .weapongrid > .card { margin-bottom:0; }
+  @media (max-width:1300px){ .weapongrid { grid-template-columns:minmax(0, 1fr); } .weapongrid > .side { position:static; } .weapongrid > .side > .card:last-child { margin-bottom:14px; } }
   .classcol h3 { margin:0 0 8px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
   .target { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; }
   .target-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:8px; }
@@ -221,6 +226,8 @@
     </div>
 
     <div id="pageWeapons">
+    <div class="weapongrid">
+    <div class="side">
     <div class="card">
       <h2>Settings</h2>
       <div class="rules" style="margin:0 0 6px">
@@ -245,14 +252,18 @@
       </div>
     </div>
 
-    <div class="card" id="results" hidden>
+    <div class="card" id="resultsSum" hidden>
       <h2>Results</h2>
       <div class="stats" id="stats"></div>
       <div class="controls">
         <button id="btnCopy" class="small">Copy DIM search</button>
       </div>
       <textarea id="dimQuery" readonly></textarea>
-      <div class="tabs" style="margin-top:12px">
+    </div>
+    </div>
+
+    <div class="card" id="results" hidden>
+      <div class="tabs">
         <button id="tabJunk" class="small on">Junk</button>
         <button id="tabKeep" class="small">Keeping</button>
         <button id="tabAll" class="small">All</button>
@@ -263,6 +274,7 @@
         <thead><tr><th></th><th data-sort="name">Weapon</th><th>Perks <span class="muted" style="font-weight:400">(hover for names)</span></th><th data-sort="where">Location</th><th title="Untick to leave a junk copy out of the DIM search">In DIM search</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
+    </div>
     </div>
     </div>
 
@@ -428,7 +440,7 @@ const LISTS = {
 };
 
 /* Bump this with every change, so you can tell which version the browser is running. */
-const BUILD = "2026-12-02 18:31";
+const BUILD = "2026-12-02 18:33";
 const BUNGIE = "https://www.bungie.net";
 const API = BUNGIE + "/Platform";
 const ITEMTYPE_ARMOR = 2, ITEMTYPE_WEAPON = 3;
@@ -955,7 +967,7 @@ function score(weapons, tiers) {
 function render() {
   const all = state.results;
   const junk = all.filter(w => w.junk);
-  $("results").hidden = false;
+  $("results").hidden = $("resultsSum").hidden = false;
   const excluded = new Set(store.get("d2v_excluded") || []);
   const inQuery = junk.filter(w => !excluded.has(w.id));
   renderStats($("stats"), [
@@ -2572,7 +2584,7 @@ const PAGES = { weapons: ["pageWeapons", "pageTabWeapons"], armor: ["pageArmor",
 function showPage(p) {
   for (const [k, [pageId, tabId]] of Object.entries(PAGES)) { $(pageId).hidden = k !== p; $(tabId).classList.toggle("on", k === p); }
   $("advMenu").classList.toggle("on", p === "editor" || p === "armorEditor");
-  document.querySelector("main").classList.toggle("wide", p === "armor"); // only the Armor page spreads out; the others read better narrow // the editors' tabs live in this menu, so light up the menu instead
+  document.querySelector("main").classList.toggle("wide", p === "armor" || p === "weapons"); // these two spread out over a big screen; the others read better narrow // the editors' tabs live in this menu, so light up the menu instead
   if (p === "editor" && state.defs) edNamesIndex();
   if (p === "armorEditor") aeOpen();
   store.set("d2v_page", p);
